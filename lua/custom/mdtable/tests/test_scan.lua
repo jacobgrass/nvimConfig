@@ -228,20 +228,13 @@ H.run("conceal-only query gives the same ranges as the full highlights query", f
       for _, t in ipairs(tbls) do
         for _, row in ipairs(t.rows) do
           if row.kind ~= "delim" then
-            local line = lines[row.lnum + 1]
             for _, c in ipairs(row.cells) do
               local cs, ce = merged(full[row.lnum] or {}, c.s, c.e)
-              -- scan adds the backslash of `\|`, and (WP-I round 3) of every
-              -- backslash escape, as Neovim draws it (highlights.scm conceals
-              -- it with #offset!); this full-query oracle conceals neither
-              local ms, me = {}, {}
-              for i = 1, #c.cs do
-                if not (c.ce[i] == c.cs[i] + 1 and line:sub(c.cs[i] + 1, c.cs[i] + 1) == "\\"
-                    and line:sub(c.cs[i] + 2, c.cs[i] + 2):match("%p")) then
-                  ms[#ms + 1], me[#me + 1] = c.cs[i], c.ce[i]
-                end
-              end
-              H.eq({ cs, ce }, { ms, me }, "row " .. row.lnum .. " cell " .. c.text:sub(1, 30))
+              -- scan conceals the backslash of a backslash escape (`\|` draws
+              -- as `|`), as Neovim's bundled markdown_inline query does with
+              -- #offset! and as mdtable draws the cell; the oracle applies the
+              -- #offset! metadata, so it sees the same range
+              H.eq({ cs, ce }, { c.cs, c.ce }, "row " .. row.lnum .. " cell " .. c.text:sub(1, 30))
               checked = checked + #cs
             end
           end

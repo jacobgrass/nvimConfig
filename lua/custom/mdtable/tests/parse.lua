@@ -10,8 +10,9 @@ local function tq()
 end
 
 -- Concealed byte ranges per 0-based row in [lo, hi], from the markdown_inline
--- highlights query (captures carrying a `conceal` value). conceallevel 3 hides
--- them completely, replacement characters included.
+-- highlights query (captures carrying a `conceal` value), with #offset!
+-- adjustments applied. conceallevel 3 hides them completely, replacement
+-- characters included.
 function P.conceals(parser, buf, lo, hi)
   local out = {}
   local inl = parser:children().markdown_inline
@@ -24,8 +25,9 @@ function P.conceals(parser, buf, lo, hi)
     for id, node, md in query:iter_captures(root, buf, math.max(lo, sr), math.min(hi, er) + 1) do
       local m = md[id] or {}
       if m.conceal ~= nil or md.conceal ~= nil then
-        local r1, c1, r2, c2
-        if m.range then r1, c1, r2, c2 = unpack(m.range) else r1, c1, r2, c2 = node:range() end
+        -- get_range applies the capture's directive metadata: `.range`
+        -- (Neovim <= 0.12 #offset!) or `.offset` (0.13 #offset!)
+        local r1, c1, _, r2, c2 = unpack(vim.treesitter.get_range(node, buf, m))
         if r1 == r2 and c2 > c1 then
           out[r1] = out[r1] or {}
           table.insert(out[r1], { c1, c2 })

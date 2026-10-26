@@ -125,12 +125,13 @@ function M.stats(buf)
     total_hits = st.total_hits, total_misses = st.total_misses }
 end
 
--- Conceal-only port of the markdown_inline highlights query (nvim-treesitter,
--- ~/.local/share/nvim/site/queries/markdown_inline/highlights.scm): every
--- pattern that sets `conceal`. The full query costs ~10x more (thousands of
--- non-conceal captures with Lua predicates); tests/test_scan.lua checks that
+-- Conceal-only port of the conceal patterns of the markdown_inline highlights
+-- query (Neovim's bundled runtime/queries/markdown_inline/highlights.scm):
+-- every pattern that sets `conceal`. The full query costs ~10x more (thousands
+-- of non-conceal captures with Lua predicates); tests/test_scan.lua checks that
 -- both give the same ranges. conceallevel 3 hides replacement characters too,
--- so entity references count as fully concealed.
+-- so entity references count as fully concealed. mdtable draws table cells
+-- from this model, not from the editor's highlights query.
 local CONCEAL_QUERY = [[
 [(code_span_delimiter) (emphasis_delimiter)] @c
 (inline_link ["[" "]" "(" (link_destination) ")"] @c)
@@ -168,8 +169,10 @@ local function conceals(parser, buf, rlo, rhi, want)
         and (q.captures[id] ~= "entity" or ENTITIES[vim.treesitter.get_node_text(node, buf)]) then
         local a = out[r1]
         if not a then a = {}; out[r1] = a end
-        -- a backslash escape conceals its backslash only (the highlight
-        -- query's #offset!), as Neovim draws it
+        -- a backslash escape conceals its backslash only, as the bundled
+        -- query does with #offset! (nvim-treesitter main and master do not
+        -- conceal it); mdtable draws the cell from this model, so `\|` shows
+        -- as `|` in tables whatever query the editor uses
         if q.captures[id] == "esc" then c2 = c1 + 1 end
         a[#a + 1] = c1
         a[#a + 1] = c2
