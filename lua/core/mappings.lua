@@ -614,6 +614,29 @@ M.mdtable = {
       end,
       "Edit table cell in a float",
     },
+    ["<leader>rm"] = {
+      function()
+        if not vim.tbl_contains({ "markdown", "markdown.mdx" }, vim.bo.filetype) then
+          vim.notify("not a markdown buffer", vim.log.levels.WARN)
+          return
+        end
+        require("render-markdown").toggle()
+      end,
+      "Toggle markdown rendering (inline)",
+    },
+    ["<leader>rM"] = {
+      function()
+        if not vim.tbl_contains({ "markdown", "markdown.mdx" }, vim.bo.filetype) then
+          vim.notify("not a markdown buffer", vim.log.levels.WARN)
+          return
+        end
+        local rm, mdtable = require("render-markdown"), require("custom.mdtable")
+        local on = not (rm.get() and mdtable.is_enabled())
+        rm.set(on)
+        mdtable.toggle(on)
+      end,
+      "Toggle markdown rendering (inline + tables)",
+    },
   },
 }
 

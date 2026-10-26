@@ -9,6 +9,7 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 pcall(require, "custom.mdtable.celledit") -- floating cell editor: :MdTableCellEdit
--- <leader>te: the mdtable section of lua/core/mappings.lua (plugin = true, so
--- it is loaded here and listed by :NvCheatsheet)
+-- <leader>te, <leader>rm, <leader>rM: the mdtable section of
+-- lua/core/mappings.lua (plugin = true, so it is loaded here and listed by
+-- :NvCheatsheet)
 require("core.utils").load_mappings("mdtable")
