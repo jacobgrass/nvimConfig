@@ -69,8 +69,9 @@ local default_plugins = {
 
   {
     "nvim-treesitter/nvim-treesitter",
-    -- Pinned to master: the main branch requires Neovim 0.12+ (see the note in
-    -- plugins/configs/treesitter.lua). Revisit only after upgrading Neovim.
+    -- Pinned to master: the config is shared with a machine on Neovim 0.11, and
+    -- the main branch requires 0.12+ (see plugins/configs/treesitter.lua). On
+    -- 0.12+ master needs custom/ts_compat.lua, which config() below applies.
     branch = "master",
     init = function()
       require("core.utils").lazy_load "nvim-treesitter"
@@ -100,6 +101,9 @@ local default_plugins = {
     config = function(_, opts)
       dofile(vim.g.base46_cache .. "syntax")
       require("nvim-treesitter.configs").setup(opts)
+      -- master's query directives expect one node per capture; Neovim 0.12+
+      -- passes a list. See custom/ts_compat.lua.
+      require("custom.ts_compat").setup()
     end,
   },
 

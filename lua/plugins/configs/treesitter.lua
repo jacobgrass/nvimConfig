@@ -3,7 +3,10 @@
 -- Neovim 0.12+ and fails silently here: its installer dies inside an async
 -- task on vim.list.unique (a 0.12 API), so no parser or query ever lands in
 -- install_dir. Buffers then get a highlighter with zero rules -- parsed, but
--- completely uncolored. Keep this on master until Neovim itself is upgraded.
+-- completely uncolored. Keep this on master while the config is shared with a
+-- Neovim 0.11 machine. On Neovim 0.12+ master's query directives get a list of
+-- nodes per capture and fail; custom/ts_compat.lua (applied in the plugin
+-- spec's config) adapts them.
 local options = {
   ensure_installed = {
     -- nvim itself
