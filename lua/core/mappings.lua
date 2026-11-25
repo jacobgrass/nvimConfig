@@ -18,6 +18,7 @@ M.general = {
   n = {
     ["<leader>qn"] = { ":q!<Enter>", "Quit now!" },
     ["<leader>wq"] = { ":wq<Enter>", "Write - Quit" },
+    ["<leader>ww"] = { ":w<Enter>", "Write - Write" },
     ["<leader>cf"] = { "zC", "Close Folds" },
     ["<leader>of"] = { "zO", "Open Folds" },
 

@@ -1,0 +1,9 @@
+{
+  "lastQuery": "<task-notification>\n<task-id>af3fea0cd2f29a864</task-id>\n<tool-use-id>toolu_01CaTPjBDM28TWFe676sJu1x</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user--config-nvim/0624cb6d-3def-4f5b-80df-e0b4eb9df924/tasks/af3fea0cd2f29a864.output</output-file>\n<status>completed</status>\n<summary>Agent \"Review cursor parking package\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>PASS — appended to /tmp/claude-1000/-home-user--config-nvim/8d1a3788-ef55-4b43-8180-52d995105705/scratchpad/md-tables/review-wpK.md (evidence: review-wpK-work/probe_k5.log).\n- `:s/e/E/`, `:d`, `:t.`, `:m+1`, `:&gt;`, `:normal! x` all act on the active row; delimiter byte-identical in every case; 0 raw rows; `:messages` clean.\n- `:` + `&lt;Esc&gt;` and `:echo 1` keep the park on the same cell with the real cursor back on line 6; `:12` parks with row 12 active; `:1` leaves the table.\n- Cosmetic only: after `:s` and `:&gt;` the re-park lands on cell 1 (Vim itself moves the cursor to the line start); the earlier Ex-range Minor is closed; tree unchanged.</result>\n<usage><subagent_tokens>218233</subagent_tokens><tool_uses>2</tool_uses><duration_ms>43064</duration_ms></usage>\n</task-notification>",
+  "perAgentQuery": {},
+  "graftReads": 0,
+  "sourceReads": 0,
+  "savedTokens": 0,
+  "injectedPointers": [],
+  "nudges": 0
+}
