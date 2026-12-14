@@ -524,4 +524,187 @@ case("F8 smartcase: / ? n N targets and landings honour ignorecase + smartcase",
   t.no_errors("smartcase")
 end)
 
+-- Scroll-to-fit for every cursor row (step 4): after a move onto a table
+-- line, the row is whole in the window when it fits. A grid row: an edge
+-- (├ or └) at or below the cursor's screen row, or its grid lines from its
+-- top edge down to the window bottom; the last row: its bottom border on
+-- screen. A raw line (ragged row, raw fallback) or a covered delimiter line:
+-- the line's last character on screen and, on the last row, the bottom
+-- border at or below the cursor's screen row. Returns { ok, kind, L, why }.
+local ROWCHECK = [[
+  local api = vim.api
+  local win = api.nvim_get_current_win()
+  local h = api.nvim_win_get_height(win)
+  local rows = S.screen(0)
+  local wl = vim.fn.winline()
+  local L = LL() - 1
+  local m = M._last_model(win)
+  local e
+  for _, x in ipairs(m and m.tables or {}) do
+    if L >= x.tbl.start_row and L < x.tbl.end_row then e = x end
+  end
+  if not e then return { ok = true, kind = "out", L = L + 1 } end
+  local r = L - e.tbl.start_row + 1
+  local row = e.tbl.rows[r]
+  local last = r == #e.tbl.rows
+  local raw = m.tall and m.tall.lnum == L
+  local kind = row.kind == "delim" and "delim" or row.ragged and "ragged" or raw and "raw" or m.vrow and "parked" or "grid"
+  local function at(i, ch) return rows[i] ~= nil and rows[i]:match("^%s*" .. ch) ~= nil end
+  local function find(ch, a, b) for i = a, b do if at(i, ch) then return i end end end
+  local res = { ok = false, kind = kind, L = L + 1, last = last }
+  if kind == "parked" then res.ok = true; return res end
+  if kind ~= "grid" then
+    local text = api.nvim_buf_get_lines(0, L, L + 1, false)[1]
+    local sp = vim.fn.screenpos(win, L + 1, math.max(#text, 1))
+    if sp.row == 0 then res.why = "the line's end is off screen"; return res end
+    if last and not find("└", math.max(wl, 1), h) then res.why = "bottom border off screen"; return res end
+    res.ok = true
+    return res
+  end
+  local below = find("├", math.max(wl, 1), h) or find("└", math.max(wl, 1), h)
+  local b2 = find("└", math.max(wl, 1), h)
+  if b2 and (not below or b2 < below) then below = b2 end
+  if below then
+    res.ok = not last or at(below, "└")
+    res.why = not res.ok and "last row: no bottom border below it" or nil
+    return res
+  end
+  if last then res.why = "last row: bottom border off screen"; return res end
+  local top
+  for i = math.min(wl, h), 1, -1 do if at(i, "├") or at(i, "┌") then top = i; break end end
+  local need = M.grid(e).count[r]
+  res.ok = top ~= nil and h - top >= need
+  res.why = ("grid row: top edge %s, %d grid lines, window %d"):format(tostring(top), need, h)
+  return res
+]]
+local function fitted(t, label)
+  local r = t.lua(ROWCHECK)
+  if not r.ok then
+    local d = {}
+    for i, s in ipairs(t.screen()) do d[#d + 1] = ("%2d|%s"):format(i, s) end
+    error(("%s: line %d (%s%s) not whole in the window: %s\n%s"):format(label, r.L, r.kind, r.last and ", last" or "",
+      tostring(r.why), table.concat(d, "\n")), 2)
+  end
+  return r
+end
+local function single(n)
+  local lines = { "# Single-line rows", "", "Text before the table.", "", "| # | Name | Value |", "|---|---|---|" }
+  for i = 1, n do lines[#lines + 1] = ("| %d | item %d | v%d |"):format(i, i, i) end
+  lines[#lines + 1] = ""; lines[#lines + 1] = "Text after the table."
+  for i = 1, 40 do lines[#lines + 1] = "filler " .. i end
+  return lines
+end
+local function prose(n, rest)
+  local lines = {}
+  for i = 1, n do lines[i] = "prose line " .. i end
+  for _, l in ipairs(rest) do lines[#lines + 1] = l end
+  return lines
+end
+
+for _, Hh in ipairs({ 12, 20 }) do
+  case(("fit: j and <C-j> from the header to past the last row, single-line and wrapped rows, sticky on/off (100x%d)"):format(Hh), 100, Hh, function(t)
+    for _, sticky in ipairs({ true, false }) do
+      for _, fx in ipairs({ { single(30), 5, 34 }, { "ledger.md", 6, 10 } }) do
+        for _, key in ipairs({ "j", "<C-j>" }) do
+          t.lua("vim.g.mdtable_sticky_header = ...", sticky)
+          t.open(fx[1])
+          t.input(fx[2] .. "G")
+          local label = ("%s %s sticky=%s"):format(type(fx[1]) == "string" and fx[1] or "single", key, tostring(sticky))
+          local kinds = {}
+          for i = 1, fx[3] do
+            t.input(key)
+            local r = fitted(t, label .. " step " .. i)
+            kinds[r.kind] = true
+          end
+          H.ok(kinds.grid and kinds.out, label .. ": walked the rows and left the table")
+        end
+      end
+    end
+    t.no_errors("fit j")
+  end)
+
+  case(("fit: delimiter rows (100x%d)"):format(Hh), 100, Hh, function(t)
+    -- the delimiter: :N onto it with the table at the window bottom; in a
+    -- header-only table it is the last line (the bottom border below it)
+    local low = prose(Hh - 3, { "", "| A | B |", "|---|---|", "| 1 | 2 |", "| 3 | 4 |", "", "after" })
+    local ho = prose(Hh - 3, { "", "| A | B |", "|---|---|", "", "after", "x", "y" })
+    for _, src in ipairs({ low, ho }) do
+      t.open(src)
+      t.input("gg")
+      t.input(":" .. Hh .. "<CR>")
+      H.eq(Hh, t.lua("return LL()"), "on the delimiter")
+      H.eq("delim", fitted(t, (src == ho and "header-only " or "") .. "delimiter by :N").kind, "kind")
+      t.input("gg")
+    end
+    -- k from the first body row onto the delimiter (nav skips it with j)
+    t.open(low)
+    t.input(":" .. (Hh + 1) .. "<CR>")
+    t.input("k")
+    fitted(t, "k onto " .. t.lua("return LL()"))
+    t.no_errors("fit delim")
+  end)
+
+  case(("fit: ragged rows (100x%d)"):format(Hh), 100, Hh, function(t)
+    -- ragged rows near the window bottom, the last one ragged
+    t.open(prose(Hh - 4, { "", "| A | B |", "|---|---|", "| 1 | 2 | 3 |", "| 4 |", "", "after" }))
+    t.input("gg")
+    local kinds = {}
+    for i = 1, Hh + 2 do
+      t.input("j")
+      kinds[fitted(t, "ragged j " .. i).kind] = true
+    end
+    H.ok(kinds.ragged, "landed on the ragged rows")
+    t.no_errors("fit ragged")
+  end)
+end
+
+-- the raw fallback: a row taller than the window (tall_of) is raw in visual
+-- mode (not parked); its line (17 screen rows at 80 columns) and the bottom
+-- border fit the window
+case("fit: raw-fallback last row entered in visual mode (80x20)", 80, 20, function(t)
+  t.open("needs.md")
+  t.input("gg7Gv")
+  t.input("14G")
+  H.eq({ 14, "v" }, t.lua("return { LL(), vim.fn.mode() }"), "visual on the last row")
+  H.eq("raw", fitted(t, "visual 14G").kind, "drawn raw")
+  t.input("<Esc>")
+  t.no_errors("fit raw")
+end)
+
+-- <C-e>, <C-y> and the mouse wheel after a fit, the cursor unmoved: the view
+-- stays where the user put it, also through a render-markdown refresh
+case("fit: scrolling after a fit is not fought (ragged and grid rows, 100x12)", 100, 12, function(t)
+  local function view() return t.lua("local v = vim.fn.winsaveview(); return { v.topline, v.topfill, v.lnum }") end
+  local function keep(label, keys)
+    local before = view()
+    if type(keys) == "function" then keys() else t.input(keys) end
+    local v = view()
+    H.ok(v[1] ~= before[1] or v[2] ~= before[2], label .. ": the view scrolled")
+    H.eq(before[3], v[3], label .. ": the cursor line unmoved")
+    t.lua("M.refresh(BUF)")
+    t.input("<Ignore>")
+    H.eq(v, view(), label .. ": view kept after a refresh")
+    t.input("<Ignore>")
+    H.eq(v, view(), label .. ": view kept when idle")
+  end
+  t.open(prose(8, { "", "| A | B |", "|---|---|", "| 1 | 2 | 3 |", "| 4 |", "", "after", "x", "y", "z", "w", "v" }))
+  t.input("gg")
+  t.input(":13<CR>")
+  H.eq("ragged", fitted(t, "ragged last row").kind, "on the ragged last row")
+  -- (<C-y> here moves the cursor to line 12, before and after step 4:
+  -- Neovim's own choice with the filler above the line, not tested here)
+  keep("<C-e>", "<C-e><C-e><C-e>")
+  t.open("ledger.md")
+  t.input("6G")
+  for _ = 1, 7 do t.input("j") end
+  fitted(t, "ledger last row")
+  keep("<C-e>", "<C-e><C-e>")
+  keep("mouse wheel", function()
+    t.c.request("nvim_input_mouse", "wheel", "down", "", 0, 2, 5)
+    t.input("<Ignore>")
+  end)
+  keep("<C-y>", "<C-y>")
+  t.no_errors("scroll")
+end)
+
 H.done()

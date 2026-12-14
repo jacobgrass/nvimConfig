@@ -78,6 +78,31 @@ end
 
 local th = api.nvim_win_text_height
 
+-- The conceal options we measure with, on each window of buf before our
+-- first render there (attach, BufWinEnter, toggle on): render-markdown sets
+-- the same ones (win_options) only in a scheduled update after that render,
+-- and a fit made without them is kept. Not while render-markdown is loaded
+-- and off (it keeps its defaults then). The OptionSet these fire renders
+-- nothing (rendering): the caller renders next, with both in place.
+local function preset(buf)
+  local rm = package.loaded["render-markdown"]
+  if not enabled or (rm and rm.get() == false) then return end
+  local was = rendering
+  rendering = true
+  local ok, err = pcall(function()
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      local cc = api.nvim_get_option_value("concealcursor", { win = win })
+      if api.nvim_get_option_value("conceallevel", { win = win }) ~= 3
+        or not (cc:find("n") and cc:find("v") and cc:find("i") and cc:find("c")) then
+        api.nvim_set_option_value("conceallevel", 3, { win = win, scope = "local" })
+        api.nvim_set_option_value("concealcursor", "nvic", { win = win, scope = "local" })
+      end
+    end
+  end)
+  rendering = was
+  if not ok then error(err, 0) end
+end
+
 -- Number of virt_text marks of other plugins in rows [lo, hi): inline icons
 -- (render-markdown link icons) arrive after our render without a text
 -- change, and the scan models them, so a change forces a rescan.
@@ -355,6 +380,16 @@ local function tall_of(ws, buf, tbl, lay, r, popts, tables, W, h, tick)
   return rinfo.lil + rinfo.rl > h - hf, rinfo, ropts, prose, ext
 end
 
+-- Scroll-to-fit of row r drawn as its raw line (a ragged row, the raw
+-- fallback): its separator (in the block above) when the whole fits, its
+-- screen rows, and the bottom border below the last row. Neovim keeps only
+-- the cursor's line on screen; the border is filler of the next line.
+local function raw_fit(g, r, rows, last, h)
+  local b = last and 1 or 0
+  local s = (g.sep[r] and 1 + rows + b <= h) and 1 or 0
+  return { lines_in_line = 0, sep_above = s, height = s + rows + b }
+end
+
 local function note_error(err)
   local msg = "mdtable: " .. tostring(err)
   if not err_shown[msg] then
@@ -546,7 +581,10 @@ local function do_render(win, opts)
   local pk = ws.park
   local top, bot = info.topline - 1, info.botline
   local nlines = api.nvim_buf_line_count(buf)
-  local key = table.concat({ tick, crow, ccol, W, h, tostring(seps), pk and (pk.lnum .. "/" .. pk.k) or "" }, ":")
+  -- (the conceal options change what is hidden and measured: render-markdown
+  -- or the user may change them after our render)
+  local key = table.concat({ tick, crow, ccol, W, h, tostring(seps), pk and (pk.lnum .. "/" .. pk.k) or "",
+    api.nvim_get_option_value("conceallevel", { win = win }), api.nvim_get_option_value("concealcursor", { win = win }) }, ":")
   local sc = ws.scan
   local in_range = sc and sc.tick == tick and sc.lo <= math.min(top, crow) and sc.hi >= math.min(math.max(bot, crow + 1), nlines)
   local fsig = in_range and foreign_sig(buf, sc.lo, sc.hi)
@@ -566,7 +604,10 @@ local function do_render(win, opts)
     -- at least the visible range (the highlighter parses it too: one parse per key)
     local lo = math.max(0, math.min(top, crow) - h)
     local hi = math.min(nlines, math.max(bot, crow + 1) + h)
-    sc = { tick = tick, lo = lo, hi = hi, tables = scan.tables(buf, lo, hi), fsig = foreign_sig(buf, lo, hi) }
+    local tables, ready = scan.tables(buf, lo, hi)
+    -- no parser yet: keep the drawn marks, scan again on the next event
+    if not ready then ws.key, ws.scan = nil, nil; return end
+    sc = { tick = tick, lo = lo, hi = hi, tables = tables, fsig = foreign_sig(buf, lo, hi) }
     ws.scan = sc
     local s = scan.stats(buf)
     stats.hits, stats.misses, stats.parse = s.hits, s.misses, s.parse_ms_last
@@ -575,8 +616,16 @@ local function do_render(win, opts)
   -- the previous marks: a cursor moved onto a line that was concealed makes
   -- it scroll for the wrong layout. Undo that scroll; the redraw that follows
   -- scrolls again (if needed) with the new marks, and fit() below applies.
-  local prev = ws.view
-  if not reclip and prev and ws.crow ~= crow0 and ws.concealed and ws.concealed[crow0] then
+  -- After a reload (:e) the cursor comes back with no CursorMoved and the
+  -- first render to see it may be a refresh or a re-clip, in either order:
+  -- the undo and the fit wait for the reload render (opts.reload), which
+  -- starts from the state the reload's own render left (ws.reload).
+  local prev, pcrow, pconc = ws.view, ws.crow, ws.concealed
+  local rl = ws.reload
+  if rl and opts.reload then
+    prev, pcrow, pconc, ws.reload, ws.fitted = rl.view, rl.crow, rl.concealed, nil, nil
+  end
+  if not reclip and not ws.reload and prev and pcrow ~= crow0 and pconc and pconc[crow0] then
     local v = api.nvim_win_call(win, vim.fn.winsaveview)
     if v.topline ~= prev.topline or v.topfill ~= prev.topfill then
       api.nvim_win_call(win, function() vim.fn.winrestview({ topline = prev.topline, topfill = prev.topfill }) end)
@@ -642,9 +691,13 @@ local function do_render(win, opts)
         local cov = project.covered_row(tbl, lay, r, popts)
         above, below, arows = cov.above, cov.below, cov.rows
         cursor = { row = crow, sig = tostring(cov), marks = cov.marks }
+        -- scroll-to-fit: the line, and on a header-only table the grid's
+        -- rest (its bottom border) below it
+        fitme = { lines_in_line = 0, sep_above = 0, height = cov.rows + (r == #tbl.rows and #cov.below or 0) }
       elseif row.ragged then
         above = project.slice(g, 1, g.first[r] - 1)
         below = project.slice(g, g.first[r] + g.count[r], #g.lines)
+        fitme = raw_fit(g, r, math.ceil(math.max(vim.fn.strdisplaywidth(row.line), 1) / W), r == #tbl.rows, h)
       else
         local k = project.cell_at(row, ccol)
         -- per row, never per cell (WP-I): every cell drawn with the row's nl
@@ -664,6 +717,9 @@ local function do_render(win, opts)
           below = project.slice(g, g.first[r] + g.count[r], #g.lines)
           arows = math.ceil(math.max(vim.fn.strdisplaywidth(row.line), 1) / W)
           model.tall = { lnum = crow, rows = rinfo.rows, ri = rinfo, arows = arows }
+          -- (a line taller than the window: its first row at the window top,
+          -- where Neovim keeps the cursor on it)
+          fitme = raw_fit(g, r, arows, r == #tbl.rows, h)
         else
           if rprose then
             -- WP-I round 3: spill rows beyond the table's lines above carry
@@ -878,6 +934,11 @@ function M.render(win, opts)
   rendering = false
   if not ok then
     local msg = tostring(err)
+    -- retried on the next event: forget what the failed render keyed
+    local st = api.nvim_win_is_valid(win) and state[api.nvim_win_get_buf(win)]
+    local ws = st and st.wins[win]
+    if ws then ws.key, ws.scan, ws.fitted = nil, nil, nil end
+    stats.errors, stats.last_error = (stats.errors or 0) + 1, msg
     if not err_shown[msg] then
       err_shown[msg] = true
       vim.notify("mdtable: " .. msg, vim.log.levels.ERROR)
@@ -890,6 +951,15 @@ local function render_buf(buf, opts)
   for _, win in ipairs(api.nvim_list_wins()) do
     if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then M.render(win, opts) end
   end
+end
+
+-- render-markdown's render callback (custom/plugins.lua): its inline icons
+-- arrive after our render. nofit: it also runs after WinScrolled, and <C-e> /
+-- mouse scrolling stays free. Not in cmdline mode (it runs on
+-- CmdlineChanged).
+function M.refresh(buf)
+  if not state[buf] or vim.fn.mode():sub(1, 1) == "c" then return end
+  render_buf(buf, { force = true, nofit = true })
 end
 
 -- Model of the last render of a window (nav.lua), refreshed when stale.
@@ -927,6 +997,14 @@ function M._plan(win)
   local st = state[api.nvim_win_get_buf(win)]
   local ws = st and st.wins[win]
   return ws and ws.plan
+end
+
+-- A window's render state (tests).
+function M._ws(win)
+  win = (win == nil or win == 0) and api.nvim_get_current_win() or win
+  if not api.nvim_win_is_valid(win) then return nil end
+  local st = state[api.nvim_win_get_buf(win)]
+  return st and st.wins[win]
 end
 
 function M._last_model(win)
@@ -1086,8 +1164,17 @@ function M.attached(buf) return state[buf] ~= nil and enabled end
 local nav = require("custom.mdtable.nav")
 nav.setup(M)
 
+local old_warned = false
 function M.attach(buf)
   buf = (buf == nil or buf == 0) and api.nvim_get_current_buf() or buf
+  -- nvim_win_text_height's max_height / end_row (fit, budget) are 0.12+
+  if vim.fn.has("nvim-0.12") == 0 then
+    if not old_warned then
+      old_warned = true
+      vim.notify("mdtable: needs Neovim 0.12 or newer; tables are not rendered", vim.log.levels.WARN)
+    end
+    return
+  end
   if state[buf] then return end
   state[buf] = { wins = {} }
   scan.attach(buf)
@@ -1096,8 +1183,36 @@ function M.attach(buf)
     group = g, buffer = buf, callback = function() M.render(api.nvim_get_current_win()) end,
   })
   api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "InsertLeave", "BufWinEnter" }, {
-    group = g, buffer = buf, callback = function() render_buf(buf) end,
+    group = g, buffer = buf, callback = function(ev)
+      if ev.event == "BufWinEnter" then preset(buf) end -- (a window's first render)
+      render_buf(buf)
+      local st = state[buf]
+      if ev.event == "BufWinEnter" and st and st.reloading then
+        -- a reload (:e): this render ran with the cursor on line 1; Neovim
+        -- puts it back after the command, with no CursorMoved. One render
+        -- then, from this render's state, whatever ran in between (do_render)
+        st.reloading = nil
+        for win, ws in pairs(st.wins) do
+          if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and ws.view then
+            ws.reload = { view = ws.view, crow = ws.crow, concealed = ws.concealed }
+          end
+        end
+        vim.schedule(function()
+          if not state[buf] then return end
+          for win, ws in pairs(state[buf].wins) do
+            if ws.reload and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+              M.render(win, { force = true, reload = true })
+            end
+            ws.reload = nil
+          end
+        end)
+      end
+    end,
   })
+  -- (the first read's BufReadPost runs before FileType attaches: only reloads)
+  api.nvim_create_autocmd("BufReadPost", { group = g, buffer = buf, callback = function()
+    if state[buf] then state[buf].reloading = true end
+  end })
   api.nvim_create_autocmd({ "BufWipeout", "BufDelete" }, { group = g, buffer = buf, callback = function() M.detach(buf) end })
   -- (WP-K review: leaving the buffer keeps a window's park state: its last
   -- cursor is the park line, so coming back (:b#) resumes the active row)
@@ -1113,6 +1228,7 @@ function M.attach(buf)
     if api.nvim_win_get_buf(win) == buf then check_options(win) end
   end })
   if enabled then nav.map(buf) end
+  preset(buf)
   render_buf(buf)
 end
 
@@ -1129,22 +1245,42 @@ function M.detach(buf)
   scan.detach(buf)
 end
 
+-- The view of each window when rendering went off: Neovim scrolls to show
+-- the raw lines while off and a fit only scrolls forward, so with the
+-- cursor and text unchanged rendering on starts from it again.
+local off_views = {}
+
 local function rerender_all()
   for buf, st in pairs(state) do
     st.wins = {}
     if enabled then
-      nav.map(buf); render_buf(buf, { force = true })
+      nav.map(buf); preset(buf)
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        local o, v = off_views[w], api.nvim_win_call(w, vim.fn.winsaveview)
+        if o and o.buf == buf and o.tick == api.nvim_buf_get_changedtick(buf) and o.view.lnum == v.lnum and o.view.col == v.col then
+          api.nvim_win_call(w, function() vim.fn.winrestview({ topline = o.view.topline, topfill = o.view.topfill }) end)
+        end
+      end
+      render_buf(buf, { force = true })
     else
       header.close_buf(buf)
       if api.nvim_buf_is_valid(buf) then draw.clear(buf); nav.unmap(buf) end
     end
   end
+  if enabled then off_views = {} end
 end
 
 function M.toggle(on)
   if on == nil then on = not enabled end
   -- (WP-K review: disabling leaves every parked cursor on its active row)
   if not on then for _, w in ipairs(api.nvim_list_wins()) do pcall(M.unpark, w) end end
+  if not on and enabled then
+    off_views = {}
+    for _, w in ipairs(api.nvim_list_wins()) do
+      local b = api.nvim_win_get_buf(w)
+      if state[b] then off_views[w] = { buf = b, tick = api.nvim_buf_get_changedtick(b), view = api.nvim_win_call(w, vim.fn.winsaveview) } end
+    end
+  end
   enabled = on
   local ce = package.loaded["custom.mdtable.celledit"]
   if not on and ce then ce.close_all() end
@@ -1162,10 +1298,11 @@ end
 
 function M.stats_line()
   local m = stats.marks or {}
-  return ("MdTable: %d renders, last %.2fms, median %.2fms, max %.2fms, %d tables; marks last render: set %d, updated %d, deleted %d, cursor-row %d, untouched %d; cache hits %d, misses %d; parse %.2fms; re-clips %d (median %.2fms); corrected %d")
+  return ("MdTable: %d renders, last %.2fms, median %.2fms, max %.2fms, %d tables; marks last render: set %d, updated %d, deleted %d, cursor-row %d, untouched %d; cache hits %d, misses %d; parse %.2fms; re-clips %d (median %.2fms); corrected %d; errors %d%s")
     :format(stats.n, stats.last, median(stats.times), stats.max, stats.tables, m.set or 0, m.updated or 0, m.deleted or 0,
       m.cursor or 0, m.untouched or 0, stats.hits, stats.misses, stats.parse or 0, stats.reclips or 0,
-      median(stats.rtimes or {}), stats.corrected or 0)
+      median(stats.rtimes or {}), stats.corrected or 0, stats.errors or 0,
+      stats.last_error and (" (last: " .. stats.last_error .. ")") or "")
 end
 
 -- WP-J: the active cell of the current window and the tall rows (drawn
@@ -1231,6 +1368,18 @@ api.nvim_create_autocmd("WinResized", {
     for _, win in ipairs(vim.v.event.windows or {}) do
       if api.nvim_win_is_valid(win) and state[api.nvim_win_get_buf(win)] then M.render(win) end
     end
+  end,
+})
+-- The options the render measures with: set before our first render of a
+-- window (preset), and render-markdown (its defaults when off) or the user
+-- may change them later. The window whose option changed is the current one during OptionSet
+-- (also for nvim_set_option_value / vim.wo[win]): only it is rendered, so
+-- the 'wrap' of our own floats (header.lua) renders nothing.
+api.nvim_create_autocmd("OptionSet", {
+  group = ag,
+  pattern = "conceallevel,concealcursor,wrap,linebreak",
+  callback = function()
+    if state[api.nvim_get_current_buf()] then M.render(api.nvim_get_current_win(), { force = true }) end
   end,
 })
 -- WP-K: leaving visual mode on a row unparked for V parks it again (the

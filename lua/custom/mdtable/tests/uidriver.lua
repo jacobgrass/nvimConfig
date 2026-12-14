@@ -8,7 +8,7 @@ local D = {}
 function D.start(W, H, env)
   local stdin, stdout = uv.new_pipe(false), uv.new_pipe(false)
   local self = { pending = {}, id = 0, closed = false }
-  local args = { "--embed", "--clean" }
+  local args = D.args or { "--embed", "--clean" } -- (D.args: e.g. a file on the command line)
   local handle
   handle = uv.spawn("nvim", { args = args, stdio = { stdin, stdout, 2 }, env = env }, function()
     self.closed = true

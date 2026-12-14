@@ -524,11 +524,12 @@ function M.tables(buf, lo, hi)
   local nlines = api.nvim_buf_line_count(buf)
   lo = math.max(lo or 0, 0)
   hi = math.min(hi or nlines, nlines)
-  if lo >= hi then return {} end
+  if lo >= hi then return {}, true end
   st.gen = st.gen + 1
   st.hits, st.misses = 0, 0
   local ok, parser = pcall(vim.treesitter.get_parser, buf, "markdown")
-  if not ok or not parser then return {} end
+  -- not ready (no parser yet): the caller must not keep this as "no tables"
+  if not ok or not parser then return {}, false end
   local t0 = uv.hrtime()
   parser:parse({ lo, hi })
   st.parse_ms_last = (uv.hrtime() - t0) / 1e6
@@ -566,7 +567,7 @@ function M.tables(buf, lo, hi)
     tbl.sig = table.concat(scratch, ",", 1, #rows)
   end
   st.total_hits, st.total_misses = st.total_hits + st.hits, st.total_misses + st.misses
-  return out
+  return out, true
 end
 
 return M

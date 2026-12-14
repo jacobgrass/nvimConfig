@@ -134,6 +134,14 @@ local plugins = {
       anti_conceal = { enabled = false },                      -- cursor row stays rendered (no raw source under the cursor)
       win_options = { concealcursor = { rendered = "nvic" } }, -- keep concealing on the cursor row in every mode
       pipe_table = { enabled = false },                        -- tables are drawn by custom.mdtable (lua/custom/init.lua)
+      on = {
+        -- custom.mdtable re-renders with the inline icons and window options
+        -- set here (they arrive after its first render); never loads it early
+        render = function(ctx)
+          local mdtable = package.loaded["custom.mdtable"]
+          if mdtable then mdtable.refresh(ctx.buf) end
+        end,
+      },
     },
   },
 }
