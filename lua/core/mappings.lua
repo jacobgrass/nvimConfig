@@ -638,6 +638,37 @@ M.mdtable = {
       end,
       "Toggle markdown rendering (inline + tables)",
     },
+    -- Neovim's own markdown ftplugin keys (buffer-local), run with remap
+    ["<leader>mo"] = {
+      function()
+        if not vim.tbl_contains({ "markdown", "markdown.mdx" }, vim.bo.filetype) then
+          vim.notify("not a markdown buffer", vim.log.levels.WARN)
+          return
+        end
+        vim.cmd "normal gO"
+      end,
+      "Markdown outline pane (gO)",
+    },
+    ["<leader>mj"] = {
+      function()
+        if not vim.tbl_contains({ "markdown", "markdown.mdx" }, vim.bo.filetype) then
+          vim.notify("not a markdown buffer", vim.log.levels.WARN)
+          return
+        end
+        vim.cmd "normal ]]"
+      end,
+      "Next markdown heading (]])",
+    },
+    ["<leader>mk"] = {
+      function()
+        if not vim.tbl_contains({ "markdown", "markdown.mdx" }, vim.bo.filetype) then
+          vim.notify("not a markdown buffer", vim.log.levels.WARN)
+          return
+        end
+        vim.cmd "normal [["
+      end,
+      "Previous markdown heading ([[)",
+    },
   },
 }
 
